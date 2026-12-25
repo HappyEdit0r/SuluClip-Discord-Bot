@@ -1,0 +1,36 @@
+# The bot and its own small database. Apart from SuluClip: its own name, network, storage and limits.
+name: suluclip-discord-bot
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: bot, POSTGRES_DB: suluclip_bot, POSTGRES_PASSWORD: "${DB_PASSWORD:?run DEPLOY-VPS.sh}" }
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U bot -d suluclip_bot"], interval: 5s, timeout: 5s, retries: 20 }
+    mem_limit: 192m
+    cpus: 0.5
+    cpu_shares: 256
+    logging: &small { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+  bot:
+    build: .
+    image: suluclip-discord-bot:latest
+    restart: unless-stopped
+    init: true
+    depends_on: { db: { condition: service_healthy } }
+    env_file: .env
+    environment: { DATABASE_URL: "postgresql://bot:${DB_PASSWORD}@db:5432/suluclip_bot", HTTP_HOST: 0.0.0.0, HTTP_PORT: "8795", BACKUP_DIR: /app/backups, QUEUE_FILE: "${QUEUE_FILE:-}" }
+    # reachable from this server only; Nginx can hand on /github
+    ports: ["127.0.0.1:${HTTP_PORT:-8795}:8795"]
+    volumes: ["./backups:/app/backups", "./queue:/app/queue:ro"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.5
+    cpu_shares: 256
+    oom_score_adj: 500
+    stop_grace_period: 20s
+    logging: *small
+volumes: { db: {} }
